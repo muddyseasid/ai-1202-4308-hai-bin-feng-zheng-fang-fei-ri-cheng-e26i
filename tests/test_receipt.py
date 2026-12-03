@@ -60,6 +60,72 @@ class TestReceipt(Workspace):
         with self.assertRaisesRegex(Problem,'UNKNOWN_PREVIOUS_REQUEST'):
             self.desk.lookup({**question,'request':'private','follows':question['request']},other)
 
+    def test_retry_keeps_surviving_positions_and_fills_vacancies(self):
+        # A retry is anchored to the issued board: a closed incumbent drops out
+        # without demoting the rows that are still flyable, and the vacated slot
+        # is refilled from the freshly ranked candidates.
+        self.install_catalog()
+        self.install_observations()
+        base=self.case['feed']['rows'][0]
+        extra={**base,'key':'desk-c','label':'北沙滩亲子场加场','revision':1,
+               'fields':{**base['fields'],'gust_kmh':20.0,'cross_kmh':7.0},'tags':['海岸','风筝','加场']}
+        self.desk.stage({'batch':'extra','rows':[extra]})
+        self.desk.release({'expected':1,'batch':'extra','at':self.at})
+        question=self.case['normal']
+        issued=self.desk.lookup(question,self.reader)
+        self.assertEqual([row['key'] for row in issued['rows']],['desk-a','desk-b'])
+        self.desk.update({'event':'close-a','kind':'block','target':'desk-a','revision':1,'at':self.at,'data':{}})
+        retry=self.desk.lookup(question,self.reader)
+        self.assertEqual([row['key'] for row in retry['rows']],['desk-b','desk-c'])
+        self.assertEqual(retry['rows'][0]['rank'],1)
+        self.assertNotIn('desk-a',{row['key'] for row in retry['rows']})
+
+    def test_retry_reproduces_board_when_inputs_are_unchanged(self):
+        self.install_catalog()
+        self.install_observations()
+        question=self.case['normal']
+        first=self.desk.lookup(question,self.reader)
+        again=self.desk.lookup(question,self.reader)
+        self.assertEqual(again,first)
+        self.assertEqual(again['retrieval_paths'],first['retrieval_paths'])
+        self.assertEqual(again['metrics'],first['metrics'])
+
+    def test_retry_across_rollback_cannot_rewrite_issued_receipt(self):
+        # A catalog switch or rollback changes the live board but must not
+        # overwrite the receipt already issued for the same request key.
+        self.install_catalog()
+        self.install_observations()
+        question=self.case['normal']
+        first=self.desk.lookup(question,self.reader)
+        owner=':'.join((self.reader.market,self.reader.role,self.reader.name))
+        with self.desk.store.transaction() as conn:
+            saved=stored(conn,owner,question['request'])
+        self.desk.stage(self.case['delta'])
+        self.desk.release({'expected':1,'batch':self.case['delta']['batch'],'aliases':self.case['aliases_next'],'at':self.at+150})
+        self.desk.lookup(question,self.reader)
+        with self.desk.store.transaction() as conn:
+            after_publish=stored(conn,owner,question['request'])
+        self.desk.restore({'expected':2,'target':1,'at':self.at+220})
+        self.desk.lookup(question,self.reader)
+        with self.desk.store.transaction() as conn:
+            after_rollback=stored(conn,owner,question['request'])
+        self.assertEqual(after_publish,saved)
+        self.assertEqual(after_rollback,saved)
+        self.assertEqual(saved['edition'],first['edition'])
+
+    def test_withdrawn_incumbent_exits_a_retry_board(self):
+        self.install_catalog()
+        self.install_observations()
+        question=self.case['normal']
+        issued=self.desk.lookup(question,self.reader)
+        self.assertIn('desk-a',{row['key'] for row in issued['rows']})
+        self.desk.stage({'batch':'withdraw-a','rows':[{'key':'desk-a','revision':2,'withdraw':True}]})
+        self.desk.release({'expected':1,'batch':'withdraw-a','at':self.at+10})
+        self.desk.restore({'expected':2,'target':1,'at':self.at+20})
+        retry=self.desk.lookup(question,self.reader)
+        self.assertNotIn('desk-a',{row['key'] for row in retry['rows']})
+        self.assertEqual(retry['rows'][0]['key'],'desk-b')
+
     def test_request_id_collision_does_not_overwrite_saved_context(self):
         self.install_catalog()
         self.install_observations()

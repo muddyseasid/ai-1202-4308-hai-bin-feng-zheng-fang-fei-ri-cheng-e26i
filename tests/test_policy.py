@@ -10,7 +10,7 @@ from tests import Workspace
 
 
 class TestDecision(Workspace):
-    def choose(self, *, facts=None, altered=None, at=None):
+    def choose(self, *, facts=None, altered=None, at=None, incumbents=None):
         with self.desk.store.transaction() as tx:
             edition=head(tx)
             live=snapshot(tx,edition,self.at if at is None else at)
@@ -26,7 +26,7 @@ class TestDecision(Workspace):
                     row={**row,'fields':{**row['fields'],**altered}}
                 hits.append(replace(hit,row=row))
             supply=replace(supply,hits=tuple(hits))
-        return decide(supply,live,frame,terms),supply
+        return decide(supply,live,frame,terms,incumbents),supply
 
     def test_business_rules_select_expected_result(self):
         self.install_catalog()
@@ -66,6 +66,15 @@ class TestDecision(Workspace):
         self.install_catalog()
         with self.assertRaisesRegex(Problem,'UNKNOWN_QUERY_FACT'):
             self.choose(facts={**self.case['normal']['facts'],'undefined-runtime-fact':123})
+
+    def test_incumbent_positions_survive_a_retry_reshuffle(self):
+        self.install_catalog()
+        self.install_observations()
+        baseline,_=self.choose()
+        issued=[entry.hit.row['key'] for entry in baseline.allowed]
+        anchored,_=self.choose(incumbents=tuple(issued))
+        self.assertEqual([entry.hit.row['key'] for entry in anchored.allowed],issued)
+        self.assertEqual(anchored.review,baseline.review)
 
     def test_empty_query_evidence_does_not_admit_out_of_domain_candidate(self):
         self.install_catalog()

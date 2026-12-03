@@ -34,15 +34,25 @@ def guard(connection, owner, request, message):
 def issue(connection, original, owner, stamp, frame, terms, retrieval, policy):
     new_receipt = render(frame,terms,retrieval,policy)
     itemized = new_receipt.summary()
-    payload = stable(itemized)
-    if original and payload == stable(original['result']):
+    if original is not None:
+        # An issued receipt is evidence of what was first served for this request
+        # key. A retry, including one that crosses a catalog switch or rollback,
+        # may present the current board but must never rewrite that receipt.
         return itemized
+    payload = stable(itemized)
     sql = '''INSERT OR REPLACE INTO served_requests
        (owner,request_id,input_stamp,edition,signal_head,question,response) VALUES (:owner,:req,:sign,:seq,:head,:query,:json)'''
     packet = {'owner':owner,'req':new_receipt.request,'sign':stamp,'seq':new_receipt.edition,
               'head':new_receipt.signal_head,'query':terms.original,'json':payload}
     connection.execute(sql,packet)
     return itemized
+
+
+def incumbents(original):
+    """Positions already issued for a request key, used to anchor a retry board."""
+    if not original:
+        return ()
+    return tuple(row['key'] for row in original['result'].get('rows', ()))
 
 
 def previous(connection, actor, follows):

@@ -2,7 +2,7 @@ from dataclasses import dataclass, replace
 from math import isfinite
 
 from .contracts import Decision, FlyerRequest
-from .windows_rules import evaluate, wind_profile, verify_need, beach_disposition
+from .windows_rules import admit, evaluate, wind_profile, verify_need, beach_disposition
 from ..primitives import Problem
 
 
@@ -15,13 +15,13 @@ class ServiceResult:
     review: dict
 
 
-def decide(retrieval, live, frame, intent):
+def decide(retrieval, live, frame, intent, incumbents=None):
     if retrieval.edition != live.edition or intent.stamp != retrieval.stamp:
         raise Problem('POLICY_VERSION_CHANGED', status=409)
     requirements = FlyerRequest.read(intent.facts)
     verify_need(requirements)
-    evaluated = evaluate(retrieval.hits, requirements, frame, live.states, intent)
-    evaluated = tuple(evaluated)
+    approved, notes = evaluate(retrieval.hits, requirements, frame, live.states, intent)
+    evaluated = tuple(admit(approved, notes, requirements, incumbents) + notes)
     expected = {hit.row['key'] for hit in retrieval.hits}
     seen = {entry.hit.row['key'] for entry in evaluated}
     if seen != expected or len(evaluated) != len(seen):

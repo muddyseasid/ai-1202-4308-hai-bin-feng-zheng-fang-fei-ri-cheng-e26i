@@ -40,15 +40,40 @@ def evaluate(hits, flight, frame, states, intent):
         slack = min(flight.max_gust_kmh-gust, flight.max_cross_kmh-cross)
         approved.append(allow(hit, 'WIND_WINDOW', slack+hit.score, shore=site['beach'], ttl_until=applied_at+flight.forecast_ttl,
                               cross_kmh=cross, gust_kmh=gust, wind_code=site['wind_code']))
+    return approved, notes
+
+
+def admit(approved, notes, flight, incumbents=None):
+    """Order admissible choices, keeping an already-issued board anchored.
+
+    A retry must not reshuffle a board that is still flyable: incumbents that
+    remain admissible keep their issued positions, vacated slots are refilled
+    from the freshly ranked candidates, and incumbents that closed, were
+    withdrawn or lost their authorization simply fall out of ``approved``.
+    """
+    ranked = sorted(approved, key=lambda result: (-result.value, result.details['ttl_until'] * -1, result.hit.row['key']))
+    by_key = {entry.hit.row['key']: entry for entry in ranked}
     quotas, order = Counter(), []
-    for choice in sorted(approved, key=lambda result: (-result.value, result.details['ttl_until'] * -1, result.hit.row['key'])):
+    for reference in incumbents or ():
+        choice = by_key.pop(reference, None)
+        if choice is None:
+            continue
+        beach = choice.details['shore']
+        if quotas[beach] >= flight.per_beach:
+            notes.append(refuse(choice.hit, 'SHORE_FRONT_PAGE_CAP'))
+            continue
+        quotas[beach] += 1
+        order.append(choice)
+    for choice in ranked:
+        if choice.hit.row['key'] not in by_key:
+            continue
         beach = choice.details['shore']
         if quotas[beach] >= flight.per_beach:
             notes.append(refuse(choice.hit, 'SHORE_FRONT_PAGE_CAP'))
         else:
             quotas[beach] += 1
             order.append(choice)
-    return order + notes
+    return order
 
 
 
